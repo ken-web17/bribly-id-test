@@ -25,27 +25,84 @@ dt{color:var(--sub)}dd{margin:0;text-align:right}
 h2{font-size:16px;font-weight:500;margin:40px 0 0}
 .msg{min-height:1.7em;font-size:13px;color:var(--bad);margin:12px 0 0}
 .note{font-size:12px;color:var(--sub);margin-top:32px}
+.card{border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}.s,.sub{font-size:13px;color:var(--sub)}
+.b{margin-top:12px}.g{background:none;color:var(--fg);border-color:var(--line)}
+pre{white-space:pre-wrap;font:inherit;font-size:13px;max-height:240px;overflow:auto}a{color:var(--fg)}
+#vf#vf{background:var(--bg);color:var(--fg)}#vf .vfwarn{background:none;border-color:var(--line)}#vf .vfpick:active{background:none}#vf .vfn{background:var(--btn);color:var(--on)}
 </style></head><body><main>
 <div class="logo"><svg width="32" height="32" viewBox="6 6 28 28" aria-hidden="true"><path d="M8 12c4-2 8-2 12 1v16c-4-3-8-3-12-1zM32 12c-4-2-8-2-12 1v16c4-3 8-3 12-1z" fill="currentColor"/></svg>Bribly ID</div>
 <div id="app">読み込み中…</div>
-<p class="note" id="env">v0.1.0</p>
+<p class="note" id="env">v0.2.0</p>
 </main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js"></script>
+<script src="services.js"></script>
+<script src="legal-id.js"></script>
+<script src="verify-config.js"></script>
+<script src="verify.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const show=h=>$('#app').innerHTML=h;
 const msg=(t,ok)=>{const m=$('#msg');if(m){m.textContent=t;m.style.color=ok?'var(--fg)':''}};
-let auth,db,pending='';
+let auth,db,pending='',U,P,PID,busy=false;
+const $v=s=>$(s).value,e=esc,fmt=x=>new Date(x).toLocaleString('ja-JP'),err=x=>msg(x),syncNow=()=>U&&homeView(U);
+const toast=x=>alert(String(x).replace(/<[^>]*>/g,''));
+const Q=new URLSearchParams(location.search),BACK=Q.get('back'),SVC=BACK&&(window.SERVICES||[]).find(s=>BACK.startsWith(s.url));
+const sidOK=s=>{if(!/^\d{7}$/.test(s))return false;const n=+s;return n<=10||[2021,2022,2023,2024,2025,2026].some(y=>n>=y*1000+1&&n<=y*1000+250)};
+function regView(){
+  if(!ID_TERMS||!ID_PRIV){pending='新規登録は準備中です(規約の文章が未入力)';return loginView()}
+  const f=(id,l,x='')=>`<label for="${id}">${l}</label><input id="${id}" ${x}>`;
+  show(`<h1>新規登録</h1><form id="f">${f('ln','姓')}${f('fn','名')}${f('sid','学籍番号(ログインIDになります)')}
+  ${f('p1','パスワード','type="password"')}<p class="s">${PWMSG}</p>${f('p2','パスワード(確認)','type="password"')}${f('sc','シリアルコード(持っている人だけ)','maxlength="8"')}
+  <details><summary>利用規約</summary><pre>${esc(ID_TERMS)}</pre></details><details><summary>プライバシーポリシー</summary><pre>${esc(ID_PRIV)}</pre></details>
+  <label><input type="checkbox" id="ok" style="width:auto"> 2つを読んで同意します</label>
+  <p class="msg" id="msg" role="alert"></p><button>登録する</button></form><button class="ghost" id="bk">戻る</button>`);
+  $('#bk').onclick=loginView;
+  $('#f').onsubmit=async ev=>{
+    ev.preventDefault();
+    const v=i=>$v('#'+i).trim(),ln=v('ln'),fn=v('fn'),sid=v('sid'),p=$v('#p1'),sc=v('sc'),b=$('#f button');
+    if(!ln||!fn||!sidOK(sid))return msg('名前と、正しい学籍番号を入力してください');
+    if(!pwOK(p)||p!==$v('#p2'))return msg('パスワードの条件か、確認の入力を見直してください');
+    if(sc&&!/^\d{8}$/.test(sc))return msg('シリアルコードは8桁の数字です');
+    if(!$('#ok').checked)return msg('規約への同意が必要です');
+    try{if((await db.doc('sids/'+sid).get()).exists)return msg('この学籍番号は、すでに登録されています')}catch(x){}
+    const email=sid+'-'+Math.random().toString(36).slice(2,8)+'@hayaken.app';
+    b.disabled=busy=true;let c;
+    try{
+      c=await auth.createUserWithEmailAndPassword(email,p);
+      const uid=c.user.uid,w=db.batch(),now=Date.now();
+      if(sc)w.update(db.doc('serials/'+sc),{usedBy:uid});
+      w.set(db.doc('users/'+uid),{last:ln,first:fn,sid,sidKey:sid,serial:sc,verified:!!sc,verifiedVia:sc?'serial':null,verifiedAt:sc?now:null,authUid:uid,banned:false,createdAt:now,agreedAt:now,agreedVer:'id-0.2.0'});
+      w.set(db.doc('authmap/'+uid),{pid:uid});
+      w.set(db.doc('sids/'+sid),{pid:uid,email,createdAt:now});
+      w.set(db.collection('inbox').doc(),{type:'signup',uid,name:ln+' '+fn,sid,serial:sc,verified:!!sc,at:now});
+      await w.commit();busy=false;homeView(c.user);
+    }catch(x){if(c)await c.user.delete();busy=false;b.disabled=false;msg('登録できませんでした。シリアルコードなどを確認してください')}
+  };
+}
+function consentView(u){
+  show(`<h1>${esc(SVC.name)} にログイン</h1><p class="s">名前・学籍番号・本人確認の状態が、このサービスで使われます。</p>
+  <dl><div><dt>アカウント</dt><dd>${esc(P.last+' '+P.first)}</dd></div></dl><p class="msg" id="msg" role="alert"></p>
+  <button id="go">許可して進む</button><button class="ghost" id="out">別のアカウントを使う</button>`);
+  $('#out').onclick=()=>auth.signOut();
+  $('#go').onclick=async()=>{
+    try{
+      const r=await fetch('/api/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken:await u.getIdToken(),back:BACK})});
+      const j=await r.json();if(!j.token)throw 1;
+      location.replace(BACK.split('#')[0]+'#'+new URLSearchParams({bribly_token:j.token,state:Q.get('state')||''}));
+    }catch(x){msg('戻れませんでした。もう一度お試しください')}
+  };
+}
 
 function loginView(){
   show(`<h1>ログイン</h1><form id="f">
   <label for="sid">学籍番号</label><input id="sid" autocomplete="username">
   <label for="pw">パスワード</label><input id="pw" type="password" autocomplete="current-password">
-  <p class="msg" id="msg" role="alert">${esc(pending)}</p><button>ログイン</button></form>`);
+  <p class="msg" id="msg" role="alert">${esc(pending)}</p><button>ログイン</button></form><button class="ghost" id="reg">新規登録</button>`);
+  $('#reg').onclick=regView;
   pending='';
   $('#f').onsubmit=async ev=>{
     ev.preventDefault();
@@ -66,14 +123,17 @@ async function homeView(u){
     const m=await db.doc('authmap/'+u.uid).get();if(m.exists)pid=m.data().pid;
     const s=await db.doc('users/'+pid).get();
     if(!s.exists||s.data().banned){pending='このアカウントは利用できません';return auth.signOut()}
-    p=s.data();
+    p=s.data();U=u;P=p;PID=pid;
   }catch(x){
     pending='情報を読み込めませんでした。通信を確認して、もう一度ログインしてください';return auth.signOut();
   }
+  if(SVC)return consentView(u);
   show(`<h1>アカウント</h1><dl>
   <div><dt>名前</dt><dd>${esc(p.last+' '+p.first)}</dd></div>
   <div><dt>学籍番号</dt><dd>${esc(p.sid)}</dd></div>
   <div><dt>本人確認</dt><dd>${p.verified===false?'まだ':'済み'}</dd></div></dl>
+  ${p.verified===false?'<button id="vf1">本人確認をする</button>':''}<button class="ghost" id="vf2">名前・学籍番号を変更する</button>
+  <h2>連携サービス</h2><dl>${(window.SERVICES||[]).map(s=>`<div><dt>${esc(s.name)}</dt><dd><a href="${esc(s.url)}">開く</a></dd></div>`).join('')}</dl>
   <h2>パスワードを変更</h2><form id="f">
   <label for="op">現在のパスワード</label><input id="op" type="password" autocomplete="current-password">
   <label for="n1">新しいパスワード</label><input id="n1" type="password" autocomplete="new-password">
@@ -81,6 +141,8 @@ async function homeView(u){
   <p class="msg" id="msg" role="alert"></p><button>パスワードを変更する</button></form>
   <button class="ghost" id="out">ログアウト</button>`);
   $('#out').onclick=()=>auth.signOut();
+  if($('#vf1'))$('#vf1').onclick=()=>vfOpen();
+  $('#vf2').onclick=()=>vfNameStart();
   $('#f').onsubmit=async ev=>{
     ev.preventDefault();
     const o=$('#op').value,n=$('#n1').value;
@@ -96,7 +158,7 @@ const pwOK=p=>p.length>=8&&[/[a-z]/,/[A-Z]/,/\d/,/[^A-Za-z0-9]/].filter(r=>r.tes
 const PWMSG='他のサービスと同じパスワードの使いまわしは避けてください。8文字以上で、大文字・小文字・数字・記号のうち2種類以上を使ってください。';
 try{
   auth=firebase.auth();db=firebase.firestore();
-  $('#env').textContent='v0.1.0 / 接続先: '+firebase.app().options.projectId;
-  auth.onAuthStateChanged(u=>u?homeView(u):loginView());
+  $('#env').textContent='v0.2.0 / 接続先: '+firebase.app().options.projectId;
+  auth.onAuthStateChanged(u=>{if(!busy)u?homeView(u):loginView()});
 }catch(x){show('設定ファイル(firebase-config.js)を読み込めませんでした')}
 </script></body></html>

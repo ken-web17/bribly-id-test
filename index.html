@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Bribly ID</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff;--fg:#000;--sub:#666;--line:#ddd;--btn:#000;--on:#fff;--bad:#b00020}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--sub:#999;--line:#2a2a2a;--btn:#fff;--on:#000;--bad:#ff8a8a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 16px/1.7 'Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif}
+main{max-width:400px;margin:0 auto;padding:calc(48px + env(safe-area-inset-top,0px)) 24px calc(48px + env(safe-area-inset-bottom,0px))}
+.logo{display:flex;align-items:center;gap:12px;font-size:22px;font-weight:700;margin-bottom:40px}
+h1{font-size:22px;font-weight:500;margin:0 0 24px}
+label{display:block;font-size:13px;color:var(--sub);margin-top:16px}
+input{width:100%;padding:12px 2px;font:inherit;color:var(--fg);background:none;border:0;border-bottom:1px solid var(--line);border-radius:0}
+input:focus{outline:0;border-bottom-color:var(--fg)}
+button{width:100%;height:52px;border-radius:999px;border:1px solid var(--btn);background:var(--btn);color:var(--on);font:500 16px 'Noto Sans JP',sans-serif;cursor:pointer;margin-top:24px}
+button.ghost{background:none;color:var(--fg);border-color:var(--line)}
+button:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
+button:disabled{opacity:.5}
+dl{margin:0}
+dl div{display:flex;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+dt{color:var(--sub)}dd{margin:0;text-align:right}
+h2{font-size:16px;font-weight:500;margin:40px 0 0}
+.msg{min-height:1.7em;font-size:13px;color:var(--bad);margin:12px 0 0}
+.note{font-size:12px;color:var(--sub);margin-top:32px}
+</style></head><body><main>
+<div class="logo"><svg width="32" height="32" viewBox="6 6 28 28" aria-hidden="true"><path d="M8 12c4-2 8-2 12 1v16c-4-3-8-3-12-1zM32 12c-4-2-8-2-12 1v16c4-3 8-3 12-1z" fill="currentColor"/></svg>Bribly ID</div>
+<div id="app">読み込み中…</div>
+<p class="note" id="env">v0.1.0</p>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const show=h=>$('#app').innerHTML=h;
+const msg=(t,ok)=>{const m=$('#msg');if(m){m.textContent=t;m.style.color=ok?'var(--fg)':''}};
+let auth,db,pending='';
+
+function loginView(){
+  show(`<h1>ログイン</h1><form id="f">
+  <label for="sid">学籍番号</label><input id="sid" autocomplete="username">
+  <label for="pw">パスワード</label><input id="pw" type="password" autocomplete="current-password">
+  <p class="msg" id="msg" role="alert">${esc(pending)}</p><button>ログイン</button></form>`);
+  pending='';
+  $('#f').onsubmit=async ev=>{
+    ev.preventDefault();
+    const k=$('#sid').value.trim().toLowerCase(),pw=$('#pw').value,b=$('#f button');
+    if(!/^[a-z0-9]+$/.test(k)||!pw)return msg('学籍番号とパスワードを入力してください');
+    b.disabled=true;msg('');
+    let email=k+'@hayaken.app';
+    try{const s=await db.doc('sids/'+k).get();if(s.exists)email=s.data().email}catch(x){}
+    try{await auth.signInWithEmailAndPassword(email,pw)}
+    catch(x){msg('学籍番号かパスワードが違います');b.disabled=false}
+  };
+}
+
+async function homeView(u){
+  let p;
+  try{
+    let pid=u.uid;
+    const m=await db.doc('authmap/'+u.uid).get();if(m.exists)pid=m.data().pid;
+    const s=await db.doc('users/'+pid).get();
+    if(!s.exists||s.data().banned){pending='このアカウントは利用できません';return auth.signOut()}
+    p=s.data();
+  }catch(x){
+    pending='情報を読み込めませんでした。通信を確認して、もう一度ログインしてください';return auth.signOut();
+  }
+  show(`<h1>アカウント</h1><dl>
+  <div><dt>名前</dt><dd>${esc(p.last+' '+p.first)}</dd></div>
+  <div><dt>学籍番号</dt><dd>${esc(p.sid)}</dd></div>
+  <div><dt>本人確認</dt><dd>${p.verified===false?'まだ':'済み'}</dd></div></dl>
+  <h2>パスワードを変更</h2><form id="f">
+  <label for="op">現在のパスワード</label><input id="op" type="password" autocomplete="current-password">
+  <label for="n1">新しいパスワード</label><input id="n1" type="password" autocomplete="new-password">
+  <label for="n2">新しいパスワード(確認)</label><input id="n2" type="password" autocomplete="new-password">
+  <p class="msg" id="msg" role="alert"></p><button>パスワードを変更する</button></form>
+  <button class="ghost" id="out">ログアウト</button>`);
+  $('#out').onclick=()=>auth.signOut();
+  $('#f').onsubmit=async ev=>{
+    ev.preventDefault();
+    const o=$('#op').value,n=$('#n1').value;
+    if(!pwOK(n))return msg(PWMSG);
+    if(n!==$('#n2').value)return msg('確認用のパスワードが一致しません');
+    try{await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,o))}
+    catch(x){return msg('現在のパスワードが違います')}
+    try{await u.updatePassword(n);$('#f').reset();msg('パスワードを変更しました',1)}
+    catch(x){msg('変更できませんでした。もう一度お試しください')}
+  };
+}
+const pwOK=p=>p.length>=8&&[/[a-z]/,/[A-Z]/,/\d/,/[^A-Za-z0-9]/].filter(r=>r.test(p)).length>=2;
+const PWMSG='他のサービスと同じパスワードの使いまわしは避けてください。8文字以上で、大文字・小文字・数字・記号のうち2種類以上を使ってください。';
+try{
+  auth=firebase.auth();db=firebase.firestore();
+  $('#env').textContent='v0.1.0 / 接続先: '+firebase.app().options.projectId;
+  auth.onAuthStateChanged(u=>u?homeView(u):loginView());
+}catch(x){show('設定ファイル(firebase-config.js)を読み込めませんでした')}
+</script></body></html>

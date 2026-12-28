@@ -29,10 +29,18 @@ h2{font-size:16px;font-weight:500;margin:40px 0 0}
 .b{margin-top:12px}.g{background:none;color:var(--fg);border-color:var(--line)}
 pre{white-space:pre-wrap;font:inherit;font-size:13px;max-height:240px;overflow:auto}a{color:var(--fg)}
 #vf#vf{background:var(--bg);color:var(--fg)}#vf .vfwarn{background:none;border-color:var(--line)}#vf .vfpick:active{background:none}#vf .vfn{background:var(--btn);color:var(--on)}
+button{height:auto;min-height:52px;padding:10px 18px;line-height:1.5}
+button small{display:block;font-size:11px;font-weight:400;margin-top:2px}
+#vf .vfin{display:flex;flex-direction:column}
+#vf .vfin>button:first-child{order:9;margin-top:24px}
+#vf .chip{display:inline-block;margin-left:8px;padding:0 8px;border:1px solid var(--fg);border-radius:999px;background:none!important;color:var(--fg);font-size:11px;font-weight:500}
+#vf dl{display:grid;grid-template-columns:auto 1fr;gap:10px 16px}
+#vfcam .vfbar button{margin:0}
+#vfcam .vfbar button:not(.vfshot){width:auto;flex:1}
 </style></head><body><main>
 <div class="logo"><svg width="32" height="32" viewBox="6 6 28 28" aria-hidden="true"><path d="M8 12c4-2 8-2 12 1v16c-4-3-8-3-12-1zM32 12c-4-2-8-2-12 1v16c4-3 8-3 12-1z" fill="currentColor"/></svg>Bribly ID</div>
 <div id="app">読み込み中…</div>
-<p class="note" id="env">v0.2.0</p>
+<p class="note" id="env">v0.2.1</p>
 </main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -158,7 +166,7 @@ const pwOK=p=>p.length>=8&&[/[a-z]/,/[A-Z]/,/\d/,/[^A-Za-z0-9]/].filter(r=>r.tes
 const PWMSG='他のサービスと同じパスワードの使いまわしは避けてください。8文字以上で、大文字・小文字・数字・記号のうち2種類以上を使ってください。';
 try{
   auth=firebase.auth();db=firebase.firestore();
-  $('#env').textContent='v0.2.0 / 接続先: '+firebase.app().options.projectId;
+  $('#env').textContent='v0.2.1 / 接続先: '+firebase.app().options.projectId;
   auth.onAuthStateChanged(u=>{if(!busy)u?homeView(u):loginView()});
 }catch(x){show('設定ファイル(firebase-config.js)を読み込めませんでした')}
 </script></body></html>

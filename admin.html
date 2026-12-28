@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Bribly ID 管理</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#000;--line:#ddd}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--line:#2a2a2a}}
+body{margin:0 auto;max-width:640px;padding:calc(24px + env(safe-area-inset-top,0px)) 20px 48px;background:var(--bg);color:var(--fg);font:15px/1.7 'Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif}
+input,button{font:inherit;color:var(--fg);background:none;border:1px solid var(--line);border-radius:999px;padding:8px 16px;margin:4px 4px 4px 0}
+.c{border-bottom:1px solid var(--line);padding:12px 0}img{max-width:100%}
+</style></head><body><h1>Bribly ID 管理</h1><div id="app">読み込み中…</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script>
+const $=s=>document.querySelector(s),show=h=>$('#app').innerHTML=h;
+const e=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const auth=firebase.auth(),db=firebase.firestore();
+let users=[],reqs=[],resets=[],q='';
+const col=async n=>(await db.collection(n).get()).docs.map(d=>({id:d.id,...d.data()}));
+const code=()=>String(crypto.getRandomValues(new Uint32Array(1))[0]%1e8).padStart(8,'0');
+const note=(w,pid,subject,body)=>w.set(db.collection('notices').doc(),{subject,genre:'メッセージ',body,to:[pid],createdAt:Date.now()});
+function login(){
+  show('<input id="em" placeholder="管理者のメール"><input id="pw" type="password" placeholder="パスワード"><button id="go">ログイン</button><p id="m"></p>');
+  $('#go').onclick=()=>auth.signInWithEmailAndPassword($('#em').value,$('#pw').value).catch(()=>$('#m').textContent='ログインできません');
+}
+async function load(){
+  users=await col('users');resets=(await col('inbox')).filter(x=>x.type=='reset'&&!x.handled);
+  reqs=(await col('vreqs')).filter(x=>x.status=='pending');draw();
+}
+const btn=(a,i,l)=>`<button data-a="${a}" data-i="${e(i)}">${l}</button>`;
+function draw(){
+  const kind={id:'学生証の確認',serial:'シリアルコードの申請',name:'名前・学籍番号の変更'};
+  show(`${btn('serial','','シリアルコードを発行')}${btn('out','','ログアウト')}
+  <h2>本人確認の申請</h2>${reqs.map(r=>`<div class="c"><b>${kind[r.kind]}</b><br>${e(r.name)} ${e(r.sid)}${r.kind=='name'?`<br>変更後: ${e(r.newLast)} ${e(r.newFirst)} ${e(r.newSid)}`:''}${String(r.img).startsWith('data:image/')?`<br><img src="${e(r.img)}">`:''}<br>${r.kind=='serial'?btn('issue',r.id,'コードを発行'):btn('ok',r.id,'承認')}${btn('no',r.id,'却下')}</div>`).join('')||'なし'}
+  <h2>パスワード再設定の申請</h2>${resets.map(r=>`<div class="c">${e(r.sid)} ${btn('reset',r.id,'コードを発行')}</div>`).join('')||'なし'}
+  <h2>アカウント</h2><input id="q" placeholder="名前・学籍番号で検索" value="${e(q)}"><div id="ul"></div>`);
+  const list=()=>$('#ul').innerHTML=users.filter(u=>(u.last+u.first+u.sid).includes(q)).map(u=>`<div class="c">${e(u.last+' '+u.first)} ${e(u.sid)} / 本人確認${u.verified===false?'まだ':'済み'}${u.banned?' / 停止中':''}<br>${btn('ban',u.id,u.banned?'停止を解除':'停止')}${btn('ver',u.id,u.verified===false?'確認済にする':'確認を外す')}</div>`).join('');
+  $('#q').oninput=ev=>{q=ev.target.value;list()};list();
+}
+async function act(a,i){
+  if(a=='out')return auth.signOut();
+  const w=db.batch(),now=Date.now(),r=reqs.find(x=>x.id==i),u=users.find(x=>x.id==i);
+  if(a=='serial'){const c=code();await db.doc('serials/'+c).set({usedBy:null,createdAt:now});return prompt('発行しました。コピーしてください',c)}
+  if(a=='ban'){if(!confirm(u.sid+' の停止状態を変えますか?'))return;w.update(db.doc('users/'+i),{banned:!u.banned})}
+  if(a=='ver'){const v=u.verified===false;if(!confirm(u.sid+' の本人確認を変えますか?'))return;w.update(db.doc('users/'+i),{verified:v,verifiedVia:v?'admin':null,verifiedAt:v?now:null})}
+  if(a=='issue'){const c=code();w.set(db.doc('serials/'+c),{usedBy:null,createdAt:now,forPid:r.pid});w.update(db.doc('vreqs/'+i),{status:'issued',code:c,issuedAt:now});await w.commit();prompt('本人にアプリ以外で伝えてください',c);return load()}
+  if(a=='no'){if(!confirm('却下しますか?'))return;w.delete(db.doc('vreqs/'+i));note(w,r.pid,'申請を確認できませんでした','もう一度手続きをするか、管理者に連絡してください。')}
+  if(a=='ok'){
+    if(!confirm('承認しますか?'))return;
+    const up={verified:true,verifiedVia:'id-admin',verifiedAt:now};
+    if(r.kind=='name'){
+      const old=users.find(x=>x.id==r.pid),ok=String(old.sidKey||old.sid).toLowerCase(),nk=String(r.newSid||old.sid).toLowerCase();
+      Object.assign(up,{last:r.newLast||old.last,first:r.newFirst||old.first,sid:r.newSid||old.sid,sidKey:nk});
+      if(nk!=ok){
+        if((await db.doc('sids/'+nk).get()).exists)return alert('新しい学籍番号は、使われています');
+        const s=await db.doc('sids/'+ok).get();if(!s.exists)return alert('古いログイン情報がありません。Briblyの管理者ページで承認してください');
+        w.set(db.doc('sids/'+nk),s.data());w.delete(db.doc('sids/'+ok));
+      }
+    }
+    w.update(db.doc('users/'+r.pid),up);w.delete(db.doc('vreqs/'+i));note(w,r.pid,'本人確認が完了しました','アプリを開き直すと、反映されます。');
+  }
+  if(a=='reset'){
+    const x=resets.find(z=>z.id==i),sk=x.sid.toLowerCase(),t=users.find(z=>String(z.sid).toLowerCase()==sk);
+    if(!t)return alert('この学籍番号は登録されていません');
+    if(!confirm(t.last+' '+t.first+' さん本人だと確認できましたか?'))return;
+    const c=code();(await col('resets')).filter(z=>z.sid==sk).forEach(z=>w.delete(db.doc('resets/'+z.id)));
+    w.set(db.doc('resets/'+sk+'_'+c),{sid:sk,pid:t.id,code:c,exp:now+7*864e5,createdAt:now});
+    w.update(db.doc('inbox/'+i),{handled:true,handledAt:now});await w.commit();prompt('本人に伝えてください(7日間有効)',c);return load();
+  }
+  await w.commit();load();
+}
+$('#app').onclick=ev=>{const d=ev.target.dataset;if(d.a)act(d.a,d.i).catch(()=>alert('失敗しました'))};
+auth.onAuthStateChanged(async u=>{
+  if(!u)return login();
+  if(!(await db.doc('admins/'+u.uid).get().catch(()=>null))?.exists){show('<p>管理者ではありません</p><button data-a="out">ログアウト</button>');return}
+  load();
+});
+</script></body></html>

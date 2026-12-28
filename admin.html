@@ -14,8 +14,10 @@ input,button{font:inherit;color:var(--fg);background:none;border:1px solid var(-
 <script>
 const $=s=>document.querySelector(s),show=h=>$('#app').innerHTML=h;
 const e=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const auth=firebase.auth(),db=firebase.firestore();
-let users=[],reqs=[],resets=[],q='';
+// 利用者のログインと混ざらないように、管理者は別の入れ物でログインする
+const A=firebase.initializeApp(firebase.app().options,'admin'),auth=A.auth(),db=A.firestore();
+let users=[],reqs=[],resets=[],serials=[],q='',vf='';
+const fmt=t=>t?new Date(t).toLocaleString('ja-JP'):'-';
 const col=async n=>(await db.collection(n).get()).docs.map(d=>({id:d.id,...d.data()}));
 const code=()=>String(crypto.getRandomValues(new Uint32Array(1))[0]%1e8).padStart(8,'0');
 const note=(w,pid,subject,body)=>w.set(db.collection('notices').doc(),{subject,genre:'メッセージ',body,to:[pid],createdAt:Date.now()});
@@ -24,7 +26,7 @@ function login(){
   $('#go').onclick=()=>auth.signInWithEmailAndPassword($('#em').value,$('#pw').value).catch(()=>$('#m').textContent='ログインできません');
 }
 async function load(){
-  users=await col('users');resets=(await col('inbox')).filter(x=>x.type=='reset'&&!x.handled);
+  users=await col('users');serials=(await col('serials')).sort((a,b)=>b.createdAt-a.createdAt);resets=(await col('inbox')).filter(x=>x.type=='reset'&&!x.handled);
   reqs=(await col('vreqs')).filter(x=>x.status=='pending');draw();
 }
 const btn=(a,i,l)=>`<button data-a="${a}" data-i="${e(i)}">${l}</button>`;
@@ -33,13 +35,32 @@ function draw(){
   show(`${btn('serial','','シリアルコードを発行')}${btn('out','','ログアウト')}
   <h2>本人確認の申請</h2>${reqs.map(r=>`<div class="c"><b>${kind[r.kind]}</b><br>${e(r.name)} ${e(r.sid)}${r.kind=='name'?`<br>変更後: ${e(r.newLast)} ${e(r.newFirst)} ${e(r.newSid)}`:''}${String(r.img).startsWith('data:image/')?`<br><img src="${e(r.img)}">`:''}<br>${r.kind=='serial'?btn('issue',r.id,'コードを発行'):btn('ok',r.id,'承認')}${btn('no',r.id,'却下')}</div>`).join('')||'なし'}
   <h2>パスワード再設定の申請</h2>${resets.map(r=>`<div class="c">${e(r.sid)} ${btn('reset',r.id,'コードを発行')}</div>`).join('')||'なし'}
-  <h2>アカウント</h2><input id="q" placeholder="名前・学籍番号で検索" value="${e(q)}"><div id="ul"></div>`);
-  const list=()=>$('#ul').innerHTML=users.filter(u=>(u.last+u.first+u.sid).includes(q)).map(u=>`<div class="c">${e(u.last+' '+u.first)} ${e(u.sid)} / 本人確認${u.verified===false?'まだ':'済み'}${u.banned?' / 停止中':''}<br>${btn('ban',u.id,u.banned?'停止を解除':'停止')}${btn('ver',u.id,u.verified===false?'確認済にする':'確認を外す')}</div>`).join('');
-  $('#q').oninput=ev=>{q=ev.target.value;list()};list();
+  <h2>アカウント</h2><input id="q" placeholder="名前・学籍番号で検索" value="${e(q)}"><select id="vf"><option value="">本人確認: すべて</option><option value="y">済み</option><option value="n">まだ</option></select><div id="ul"></div>
+  <details><summary>シリアルコード一覧</summary>${serials.map(s=>{const u=users.find(x=>x.id==s.usedBy);return `<div>${e(s.id)} ${s.usedBy?'使用済み '+e(u?u.last+' '+u.first:'(退会済)'):'未使用'}</div>`}).join('')||'なし'}</details>`);
+  const list=()=>$('#ul').innerHTML=users.filter(u=>(u.last+u.first+u.sid).toLowerCase().includes(q.toLowerCase())&&(!vf||(vf=='y')==(u.verified!==false))).map(u=>`<div class="c">${e(u.last+' '+u.first)} ${e(u.sid)} / 本人確認${u.verified===false?'まだ':'済み'}${u.banned?' / 停止中':''}<br>${btn('detail',u.id,'詳しく見る・操作')}</div>`).join('');
+  $('#q').oninput=ev=>{q=ev.target.value;list()};$('#vf').value=vf;$('#vf').onchange=ev=>{vf=ev.target.value;list()};list();
+}
+async function detail(id){
+  const u=users.find(x=>x.id==id);if(!u)return draw();
+  const logs=(await col('logs')).filter(x=>x.uid==id).sort((a,b)=>b.at-a.at),msgs=(await col('inbox')).filter(x=>x.uid==id&&x.type!='signup'&&x.type!='reset_done'),items=await col('items');
+  show(`${btn('back','','戻る')}<h2>${e(u.last+' '+u.first)}${u.banned?' (停止中)':''}</h2>
+  <p>学籍番号: ${e(u.sid)}<br>シリアルコード: ${e(u.serial||'なし')}<br>本人確認: ${u.verified===false?'まだ':'済み'}<br>登録日: ${fmt(u.createdAt)}<br>規約への同意: ${fmt(u.agreedAt)}<br>iPhoneのブラウザ利用: ${u.webOk?'許可中':'許可しない'}</p>
+  ${btn('name',id,'名前を変更')}${btn('ver',id,u.verified===false?'本人確認済にする':'本人確認を外す')}${btn('web',id,u.webOk?'ブラウザ利用をやめる':'ブラウザ利用を許可')}${btn('ban',id,u.banned?'停止を解除':'BAN(停止)')}${btn('del',id,'アカウント削除')}
+  <h3>見たファイル</h3>${logs.map(x=>`<div>${fmt(x.at)} ${e(items.find(i=>i.id==x.itemId)?.name||'(削除済)')}</div>`).join('')||'なし'}
+  <h3>送信したメッセージ</h3>${msgs.map(x=>`<div class="c">${fmt(x.at)} ${e(x.subject||'')}<br>${e(x.body||x.note||'')}</div>`).join('')||'なし'}`);
 }
 async function act(a,i){
   if(a=='out')return auth.signOut();
   const w=db.batch(),now=Date.now(),r=reqs.find(x=>x.id==i),u=users.find(x=>x.id==i);
+  if(a=='detail')return detail(i);
+  if(a=='back')return draw();
+  if(a=='name'){const l=prompt('姓',u.last);if(!l)return;const f=prompt('名',u.first);if(!f)return;await db.doc('users/'+i).update({last:l,first:f});await load();return detail(i)}
+  if(a=='web'){await db.doc('users/'+i).update({webOk:!u.webOk});await load();return detail(i)}
+  if(a=='del'){
+    if(prompt('元に戻せません。削除するには、学籍番号 '+u.sid+' を入力してください')!==u.sid)return;
+    w.delete(db.doc('users/'+i));w.delete(db.doc('sids/'+(u.sidKey||String(u.sid).toLowerCase())));
+    [u.authUid,i].filter((v,k,x)=>v&&x.indexOf(v)==k).forEach(x=>w.delete(db.doc('authmap/'+x)));
+  }
   if(a=='serial'){const c=code();await db.doc('serials/'+c).set({usedBy:null,createdAt:now});return prompt('発行しました。コピーしてください',c)}
   if(a=='ban'){if(!confirm(u.sid+' の停止状態を変えますか?'))return;w.update(db.doc('users/'+i),{banned:!u.banned})}
   if(a=='ver'){const v=u.verified===false;if(!confirm(u.sid+' の本人確認を変えますか?'))return;w.update(db.doc('users/'+i),{verified:v,verifiedVia:v?'admin':null,verifiedAt:v?now:null})}

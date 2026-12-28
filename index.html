@@ -39,15 +39,17 @@ button small{display:block;font-size:11px;font-weight:400;margin-top:2px}
 #vfcam .vfbar button:not(.vfshot){width:auto;flex:1}
 #bell{margin:0 0 0 auto;width:44px;min-height:44px;padding:0;background:none;color:var(--fg);border:0}
 #bell[hidden]{display:none}#bell.new{color:#ff3b30;filter:drop-shadow(0 0 6px #ff3b30)}
+#forgot{display:block;width:auto;min-height:0;margin:8px 0 0 auto;padding:4px 0;border:0;background:none;color:var(--sub);font-size:12px;text-decoration:underline}
 </style></head><body><main>
 <div class="logo"><svg width="32" height="32" viewBox="6 6 28 28" aria-hidden="true"><path d="M8 12c4-2 8-2 12 1v16c-4-3-8-3-12-1zM32 12c-4-2-8-2-12 1v16c4-3 8-3 12-1z" fill="currentColor"/></svg>Bribly ID<button id="bell" hidden aria-label="お知らせ"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg></button></div>
 <div id="app">読み込み中…</div>
-<p class="note" id="env">v0.5.0</p>
+<p class="note" id="env">v0.6.0</p>
 </main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@simplewebauthn/browser@13.3.0/dist/bundle/index.umd.min.js"></script>
 <script src="services.js"></script>
 <script src="legal-id.js"></script>
 <script src="verify-config.js"></script>
@@ -74,6 +76,40 @@ async function bell(){
     b.onclick=()=>{b.classList.remove('new');ref.set({at:Date.now()});
       show('<h1>お知らせ</h1>'+(list.map(n=>`<div class="card"><b>${esc(n.subject)}</b><div class="s">${fmt(n.createdAt)}</div>${esc(n.body).replace(/\n/g,'<br>')}</div>`).join('')||'<p class="s">お知らせはありません</p>')+'<button class="ghost" id="bk">戻る</button>');
       $('#bk').onclick=()=>homeView(U)};
+  }catch(x){}
+}
+let offer=false;
+const canPK=()=>!!window.PublicKeyCredential&&!!window.SimpleWebAuthnBrowser;
+async function pkApi(action,data={}){
+  if(auth.currentUser)data.idToken=await auth.currentUser.getIdToken();
+  const r=await fetch('/api/passkey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data})}),j=await r.json();
+  if(!r.ok)throw Error(j.error);return j;
+}
+async function pkLogin(){
+  if(!canPK())return msg('この端末では、パスキーを使えません');
+  try{
+    const o=await pkApi('loginOptions'),response=await SimpleWebAuthnBrowser.startAuthentication({optionsJSON:o.options});
+    const j=await pkApi('login',{cid:o.cid,response});await auth.signInWithCustomToken(j.token);
+  }catch(x){msg('パスキーでログインできませんでした。パスワードでログインしてください')}
+}
+async function pkCreate(){
+  const o=await pkApi('regOptions'),response=await SimpleWebAuthnBrowser.startRegistration({optionsJSON:o.options});
+  await pkApi('register',{cid:o.cid,response});
+}
+const pkErr=x=>x.message==='relogin'?'安全のため、いちどログアウトして、ログインし直してから作ってください':x.name==='InvalidStateError'?'この端末には、もう作成されています':'作成できませんでした';
+function offerView(u){
+  show(`<h1>パスキーを作成しませんか?</h1><p class="s">次からは、指紋・顔・画面ロックでログインできます。指紋や顔の情報は、端末の外に送られません。</p>
+  <p class="msg" id="msg" role="alert"></p><button id="mk">作成する</button><button class="ghost" id="later">あとで</button>`);
+  $('#later').onclick=()=>homeView(u);
+  $('#mk').onclick=async()=>{try{await pkCreate();homeView(u)}catch(x){msg(pkErr(x))}};
+}
+async function pkPanel(){
+  const box=$('#pkbox');if(!box||!canPK())return;
+  try{
+    const {count}=await pkApi('status');
+    box.innerHTML=`<h2>パスキー</h2><p class="s">登録数: ${count}</p><button class="ghost" id="add">パスキーを作成する</button>${count?'<button class="ghost" id="del">パスキーをすべて削除する</button>':''}`;
+    $('#add').onclick=async()=>{try{await pkCreate();msg('作成しました',1);pkPanel()}catch(x){msg(pkErr(x))}};
+    if(count)$('#del').onclick=async()=>{if(confirm('すべて削除しますか?')){try{await pkApi('remove');pkPanel()}catch(x){msg('削除できませんでした')}}};
   }catch(x){}
 }
 function resetView(){
@@ -133,7 +169,7 @@ function regView(){
       w.set(db.doc('authmap/'+uid),{pid:uid});
       w.set(db.doc('sids/'+sid),{pid:uid,email,createdAt:now});
       w.set(db.collection('inbox').doc(),{type:'signup',uid,name:ln+' '+fn,sid,serial:sc,verified:!!sc,at:now});
-      await w.commit();busy=false;homeView(c.user);
+      await w.commit();busy=false;offer=true;homeView(c.user);
     }catch(x){if(c)await c.user.delete();busy=false;b.disabled=false;msg('登録できませんでした。シリアルコードなどを確認してください')}
   };
 }
@@ -156,19 +192,21 @@ function loginView(){
   show(`<h1>ログイン</h1><form id="f">
   <label for="sid">学籍番号</label><input id="sid" autocomplete="username">
   <label for="pw">パスワード</label><input id="pw" type="password" autocomplete="current-password">
-  <p class="msg" id="msg" role="alert">${esc(pending)}</p><button>ログイン</button></form><button class="ghost" id="reg">新規登録</button><button class="ghost" id="forgot">パスワードを忘れた方</button>`);
+  <button type="button" id="forgot">パスワードをお忘れの方</button>
+  <p class="msg" id="msg" role="alert">${esc(pending)}</p><button>ログイン</button></form><button class="ghost" id="pk">パスキーでログイン</button><button class="ghost" id="reg">新規登録</button>`);
   $('#reg').onclick=regView;
   $('#forgot').onclick=resetView;
+  $('#pk').onclick=pkLogin;
   pending='';
   $('#f').onsubmit=async ev=>{
     ev.preventDefault();
     const k=$('#sid').value.trim().toLowerCase(),pw=$('#pw').value,b=$('#f button');
     if(!/^[a-z0-9]+$/.test(k)||!pw)return msg('学籍番号とパスワードを入力してください');
-    b.disabled=true;msg('');
+    b.disabled=true;msg('');offer=true;
     let email=k+'@hayaken.app';
     try{const s=await db.doc('sids/'+k).get();if(s.exists)email=s.data().email}catch(x){}
     try{await auth.signInWithEmailAndPassword(email,pw)}
-    catch(x){msg('学籍番号かパスワードが違います');b.disabled=false}
+    catch(x){offer=false;msg('学籍番号かパスワードが違います');b.disabled=false}
   };
 }
 
@@ -183,6 +221,7 @@ async function homeView(u){
   }catch(x){
     pending='情報を読み込めませんでした。通信を確認して、もう一度ログインしてください';return auth.signOut();
   }
+  if(offer){offer=false;if(canPK()){const n=await pkApi('status').then(j=>j.count,()=>-1);if(n===0)return offerView(u)}}
   if(SVC)return consentView(u);
   bell();
   show(`<h1>アカウント</h1><dl>
@@ -191,6 +230,7 @@ async function homeView(u){
   <div><dt>本人確認</dt><dd>${p.verified===false?'まだ':'済み'}</dd></div></dl>
   ${p.verified===false?'<button id="vf1">本人確認をする</button>':''}<button class="ghost" id="vf2">名前・学籍番号を変更する</button>
   <h2>連携サービス</h2><dl>${(window.SERVICES||[]).map(s=>`<div><dt>${esc(s.name)}</dt><dd><a href="${esc(s.url)}">開く</a></dd></div>`).join('')}</dl>
+  <div id="pkbox"></div>
   <h2>パスワードを変更</h2><form id="f">
   <label for="op">現在のパスワード</label><input id="op" type="password" autocomplete="current-password">
   <label for="n1">新しいパスワード</label><input id="n1" type="password" autocomplete="new-password">
@@ -199,6 +239,7 @@ async function homeView(u){
   <button class="ghost" id="out">ログアウト</button>`);
   $('#out').onclick=()=>logout(u);
   if($('#vf1'))$('#vf1').onclick=()=>vfOpen();
+  pkPanel();
   $('#vf2').onclick=()=>vfNameStart();
   $('#f').onsubmit=async ev=>{
     ev.preventDefault();
@@ -215,7 +256,7 @@ const pwOK=p=>p.length>=8&&[/[a-z]/,/[A-Z]/,/\d/,/[^A-Za-z0-9]/].filter(r=>r.tes
 const PWMSG='他のサービスと同じパスワードの使いまわしは避けてください。8文字以上で、大文字・小文字・数字・記号のうち2種類以上を使ってください。';
 try{
   auth=firebase.auth();db=firebase.firestore();
-  $('#env').textContent='v0.5.0 / 接続先: '+firebase.app().options.projectId;
+  $('#env').textContent='v0.6.0 / 接続先: '+firebase.app().options.projectId;
   auth.onAuthStateChanged(u=>{if(!busy)u?homeView(u):loginView()});
 }catch(x){show('設定ファイル(firebase-config.js)を読み込めませんでした')}
 </script></body></html>

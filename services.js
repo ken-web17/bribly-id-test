@@ -1,4 +1,5 @@
-// 連携サービスの一覧。戻り先は、ここの url で始まるものだけ許可します。
+// 連携サービスの一覧。戻り先は、ここの url(最後は /)で始まるものだけ許可します。
+// firebase:true は Bribly 本体の仲間だけ。ほかのサービスには付けないでください。
 (function(l){if(typeof module!=='undefined')module.exports=l;else window.SERVICES=l})([
-  {id:'sample',name:'Bribly・サンプル(テスト)',url:'https://hayaken-viewer-test.vercel.app/'}
+  {id:'sample',firebase:true,name:'Bribly・サンプル(テスト)',url:'https://hayaken-viewer-test.vercel.app/'}
 ]);
